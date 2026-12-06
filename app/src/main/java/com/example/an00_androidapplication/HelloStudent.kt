@@ -4,16 +4,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Assignment
-import androidx.compose.material.icons.filled.EventBusy
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.EventBusy
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,10 +46,6 @@ private fun matchesDay(stored: String, d: DayOfWeek): Boolean {
     val en = d.name.lowercase()
     return n == dayAr(d).norm() || n == en || n == en.take(3)
 }
-
-// بيحوّل الوقت المخزّن (ساعة بدون صباحًا/مساءً) لدقايق من نص الليل، مع افتراض
-// إن محاضرات الجامعة من الصبح للمغرب بس: الساعات من 1 لـ 7 معناها بعد الضهر (+12)،
-// ومن 8 لـ 12 معناها صباحًا زي ما هي من غير تعديل.
 private fun startMinutes(time: String): Int? {
     if (time.isBlank()) return null
     val parts = time.split(":")
@@ -56,8 +54,6 @@ private fun startMinutes(time: String): Int? {
     val realHour = if (h in 1..7) h + 12 else h
     return realHour * 60 + m
 }
-
-// المحاضرة بتتحسب "انتهت" بعد ساعة ونص من بدايتها
 private fun isEnded(time: String): Boolean {
     val start = startMinutes(time) ?: return false
     val now = LocalTime.now()
@@ -86,21 +82,22 @@ fun HelloStudent(
         .sortedBy { it.time }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-
-        // Header
         Surface(color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp)) {
-                Text("أهلا ${s.name}", fontSize = 26.sp, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(4.dp))
-                Text("${dayAr(today)}، خلي يومك منظم",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("أهلا ${s.name}", fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(2.dp))
+                    Text("${dayAr(today)}، خلي يومك منظم", fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
 
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-
-            // كارت الطالب
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.padding(16.dp)) {
                     Text(s.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -122,12 +119,12 @@ fun HelloStudent(
 
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard(Icons.Filled.MenuBook, lectures.size.toString(), "محاضرات اليوم", Modifier.weight(1f))
-                StatCard(Icons.Filled.Science, sections.size.toString(), "سكاشن اليوم", Modifier.weight(1f))
+                StatCard(Icons.Outlined.School, lectures.size.toString(), "محاضرات اليوم", Modifier.weight(1f))
+                StatCard(Icons.Outlined.Science, sections.size.toString(), "سكاشن اليوم", Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard(Icons.Filled.Assignment, deliveriesCount?.toString() ?: "--", "التسليمات", Modifier.weight(1f))
-                StatCard(Icons.Filled.EventBusy, absenceLimit ?: "--", "حد الغياب", Modifier.weight(1f))
+                StatCard(Icons.Outlined.Description, deliveriesCount?.toString() ?: "--", "التسليمات", Modifier.weight(1f))
+                StatCard(Icons.Outlined.EventBusy, absenceLimit ?: "--", "أعلى نسبة غياب", Modifier.weight(1f))
             }
 
             TodaySection("محاضرات النهاردة", lectures)
@@ -139,11 +136,17 @@ fun HelloStudent(
 @Composable
 private fun StatCard(icon: ImageVector, number: String, label: String, modifier: Modifier) {
     Card(modifier, shape = RoundedCornerShape(16.dp)) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+            }
             Spacer(Modifier.width(10.dp))
             Column {
-                Text(number, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(number, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

@@ -36,10 +36,18 @@ data class Delivery(
     val kind: String,
     val deadline: String,
     val fileName: String?,
-    val fileUri: String?
+    val fileUri: String?,
+    val added: String? = null
 )
 class DBHelper(context: Context) :
-    SQLiteOpenHelper(context, "student_db", null, 4) {
+    SQLiteOpenHelper(context, "student_db", null, 5) {
+
+    private val appCtx: Context = context.applicationContext
+
+    // بعد أي تعديل في المواعيد أو التسليمات بنجهز التذكيرات من جديد
+    private fun resync() {
+        try { Reminders.rescheduleAll(appCtx, this) } catch (_: Exception) { }
+    }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -76,6 +84,7 @@ class DBHelper(context: Context) :
         if (old < 2) createSchedule(db)
         if (old < 3) createAttendance(db)
         if (old < 4) createDeliveries(db)
+        if (old == 4) db.execSQL("ALTER TABLE deliveries ADD COLUMN added TEXT")
     }
 
     private fun hash(p: String): String =
@@ -133,6 +142,7 @@ class DBHelper(context: Context) :
         writableDatabase.insertWithOnConflict(
             "schedule", null, cv, SQLiteDatabase.CONFLICT_REPLACE
         )
+        resync()
     }
 
     fun getSchedule(email: String): Map<String, CourseSlot> {
@@ -188,6 +198,14 @@ class DBHelper(context: Context) :
         )
     }
 
+    // إلغاء تسجيل حضور حصة (لو الطالب شال العلامة وهو لسه جوه وقت الحصة)
+    fun clearAttendance(email: String, course: String, type: String, date: String) {
+        writableDatabase.delete(
+            "attendance", "email=? AND course=? AND type=? AND date=?",
+            arrayOf(email, course, type, date)
+        )
+    }
+
     fun getAttendance(email: String): List<AttRecord> {
         val list = mutableListOf<AttRecord>()
         val c = readableDatabase.rawQuery(
@@ -220,7 +238,7 @@ class DBHelper(context: Context) :
             """CREATE TABLE IF NOT EXISTS deliveries(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 email TEXT NOT NULL, course TEXT NOT NULL, kind TEXT NOT NULL,
-                deadline TEXT NOT NULL, file_uri TEXT, file_name TEXT
+                deadline TEXT NOT NULL, file_uri TEXT, file_name TEXT, added TEXT
             )"""
         )
     }
@@ -229,14 +247,16 @@ class DBHelper(context: Context) :
         val cv = ContentValues().apply {
             put("email", email); put("course", course)
             put("kind", kind); put("deadline", deadline)
+            put("added", java.time.LocalDate.now().toString())
         }
         writableDatabase.insert("deliveries", null, cv)
+        resync()
     }
 
     fun getDeliveries(email: String): List<Delivery> {
         val list = mutableListOf<Delivery>()
         val c = readableDatabase.rawQuery(
-            "SELECT id, course, kind, deadline, file_name, file_uri " +
+            "SELECT id, course, kind, deadline, file_name, file_uri, added " +
                     "FROM deliveries WHERE email=?",
             arrayOf(email)
         )
@@ -249,7 +269,8 @@ class DBHelper(context: Context) :
                         kind = it.getString(2),
                         deadline = it.getString(3),
                         fileName = if (it.isNull(4)) null else it.getString(4),
-                        fileUri = if (it.isNull(5)) null else it.getString(5)
+                        fileUri = if (it.isNull(5)) null else it.getString(5),
+                        added = if (it.isNull(6)) null else it.getString(6)
                     )
                 )
             }
@@ -262,9 +283,31 @@ class DBHelper(context: Context) :
             put("file_uri", uri); put("file_name", name)
         }
         writableDatabase.update("deliveries", cv, "id=?", arrayOf(id.toString()))
+        resync()
     }
 
     fun deleteDelivery(id: Long) {
         writableDatabase.delete("deliveries", "id=?", arrayOf(id.toString()))
+        resync()
+    }
+
+    // تغيير كلمة المرور: بيرجع true لو القديمة صح واتغيرت
+    fun changePassword(email: String, oldPass: String, newPass: String): Boolean {
+        val cv = ContentValues().apply { put("password", hash(newPass)) }
+        return writableDatabase.update(
+            "students", cv, "email=? AND password=?",
+            arrayOf(email.trim().lowercase(), hash(oldPass))
+        ) > 0
+    }
+
+    // مسح كل بيانات الطالب (المواعيد والغياب والتسليمات) مع الإبقاء على حسابه
+    fun clearUserData(email: String) {
+        val db = writableDatabase
+        val e = arrayOf(email.trim().lowercase())
+        db.delete("schedule", "email=?", e)
+        db.delete("attendance", "email=?", e)
+        db.delete("att_start", "email=?", e)
+        db.delete("deliveries", "email=?", e)
+        resync()
     }
 }

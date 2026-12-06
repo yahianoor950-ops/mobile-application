@@ -8,15 +8,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 private val ARABIC_ONLY = Regex("^[\u0600-\u06FF\\s]+$")
 private val ARABIC_WITH_DIGITS = Regex("^[\u0600-\u06FF0-9\\s]+$")
@@ -48,6 +51,16 @@ fun signUp(db: DBHelper, onDone: (Student) -> Unit, onBack: () -> Unit) {
                 .padding(start = 24.dp, end = 24.dp, top = 48.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                UniLogo(48.dp)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(UNI_SHORT, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary)
+                    Text(UNI_PORTAL, fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             Text("إنشاء حساب طالب", style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(8.dp))
 

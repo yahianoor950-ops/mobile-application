@@ -8,7 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import java.time.LocalDate
 
 private val SCHEDULE_DAYS = listOf("السبت", "الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة")
 
@@ -43,13 +45,20 @@ private fun prettyTime(t: String): String {
     val h = mins / 60
     val m = mins % 60
     val hh = if (h % 12 == 0) 12 else h % 12
-    return "$hh:${"%02d".format(m)} ${if (h < 12) "ص" else "م"}"
+    return "$hh:${String.format(java.util.Locale.ENGLISH, "%02d", m)} ${if (h < 12) "ص" else "م"}"
 }
 
 @Composable
 fun SchedulePage(student: Student, db: DBHelper, onEditClick: () -> Unit) {
-    // بنقرأ كل مرة عشان الجدول يبقى محدث فورًا بعد أي تعديل
     val schedule = db.getSchedule(student.email)
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            today = LocalDate.now()
+        }
+    }
+    val todayIdx = (today.dayOfWeek.value + 1) % 7
 
     val eventsByDay = SCHEDULE_DAYS.associateWith { day ->
         schedule.values.flatMap { slot ->
@@ -88,7 +97,7 @@ fun SchedulePage(student: Student, db: DBHelper, onEditClick: () -> Unit) {
             SCHEDULE_DAYS.forEach { day ->
                 val list = eventsByDay[day] ?: emptyList()
                 if (list.isNotEmpty()) {
-                    item { DayHeader(day) }
+                    item { DayHeader(day, isToday = SCHEDULE_DAYS.indexOf(day) == todayIdx) }
                     items(list) { e ->
                         Box(Modifier.padding(bottom = 10.dp)) { ScheduleCard(e) }
                     }
@@ -100,14 +109,43 @@ fun SchedulePage(student: Student, db: DBHelper, onEditClick: () -> Unit) {
 }
 
 @Composable
-private fun DayHeader(day: String) {
+private fun DayHeader(day: String, isToday: Boolean) {
+    val primary = MaterialTheme.colorScheme.primary
     Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isToday) primary.copy(alpha = 0.18f) else Color.Transparent)
+            .padding(
+                horizontal = if (isToday) 12.dp else 0.dp,
+                vertical = if (isToday) 8.dp else 0.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(day, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text(
+            day, fontWeight = FontWeight.Bold, fontSize = 17.sp,
+            color = if (isToday) primary else Color.Unspecified
+        )
+        if (isToday) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(primary)
+                    .padding(horizontal = 10.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    "النهاردة", fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+            }
+        }
         Spacer(Modifier.width(10.dp))
-        HorizontalDivider(Modifier.weight(1f))
+        HorizontalDivider(
+            Modifier.weight(1f),
+            color = if (isToday) primary else DividerDefaults.color
+        )
     }
 }
 

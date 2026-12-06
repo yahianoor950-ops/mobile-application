@@ -8,6 +8,10 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,10 +20,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,6 +37,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 
 private fun dlDayAr(d: DayOfWeek) = when (d) {
     DayOfWeek.SATURDAY -> "السبت"
@@ -40,20 +49,21 @@ private fun dlDayAr(d: DayOfWeek) = when (d) {
     DayOfWeek.FRIDAY -> "الجمعة"
 }
 
-private fun fmt12(h: Int, m: Int): String {
-    val hh = if (h % 12 == 0) 12 else h % 12
-    return "$hh:${"%02d".format(m)} ${if (h < 12) "ص" else "م"}"
-}
+private val MONTHS_AR = listOf(
+    "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+    "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
+)
 
-private fun remainingText(now: LocalDateTime, dl: LocalDateTime): String {
-    val mins = Duration.between(now, dl).toMinutes()
-    val d = mins / 1440
-    val h = (mins % 1440) / 60
-    val m = mins % 60
+private fun dateAr(d: LocalDate) =
+    "${dlDayAr(d.dayOfWeek)} ${d.dayOfMonth} ${MONTHS_AR[d.monthValue - 1]} ${d.year}"
+
+private fun daysLeftText(today: LocalDate, dl: LocalDate, expired: Boolean): String {
+    if (expired) return "انتهى الميعاد"
+    val n = ChronoUnit.DAYS.between(today, dl)
     return when {
-        d > 0 -> "باقي $d يوم و $h ساعة"
-        h > 0 -> "باقي $h ساعة و $m دقيقة"
-        else -> "باقي $m دقيقة"
+        n <= 0 -> "آخر يوم النهاردة"
+        n == 1L -> "باقي يوم واحد"
+        else -> "باقي $n يوم"
     }
 }
 
@@ -85,7 +95,6 @@ fun DeliveriesPage(student: Student, db: DBHelper) {
         uploadingId = null
         if (uri != null && id != null) {
             val d = items.firstOrNull { it.id == id }
-            // تأكيد على الوقت الحقيقي وقت الرفع
             if (d == null || !LocalDateTime.parse(d.deadline).isAfter(LocalDateTime.now())) {
                 Toast.makeText(ctx, "فات ميعاد التسليم", Toast.LENGTH_SHORT).show()
             } else {
@@ -119,9 +128,9 @@ fun DeliveriesPage(student: Student, db: DBHelper) {
             Text("مفيش تسليمات لسه", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
-        sorted.forEach { d ->
+        sorted.forEachIndexed { i, d ->
             DeliveryCard(
-                d = d, now = now,
+                index = i + 1, d = d, now = now,
                 onUpload = {
                     uploadingId = d.id
                     picker.launch(arrayOf("*/*"))
@@ -146,53 +155,170 @@ fun DeliveriesPage(student: Student, db: DBHelper) {
     }
 }
 
+private fun openFile(ctx: Context, uriStr: String) {
+    try {
+        val uri = Uri.parse(uriStr)
+        val i = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, ctx.contentResolver.getType(uri) ?: "*/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(i)
+    } catch (e: Exception) {
+        Toast.makeText(ctx, "مش قادر أفتح الملف", Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
-private fun DeliveryCard(d: Delivery, now: LocalDateTime, onUpload: () -> Unit, onDelete: () -> Unit) {
+private fun DeliveryCard(
+    index: Int, d: Delivery, now: LocalDateTime,
+    onUpload: () -> Unit, onDelete: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
     val dl = LocalDateTime.parse(d.deadline)
     val expired = !dl.isAfter(now)
     val submitted = d.fileUri != null
-    val bg = if (expired) lerp(MaterialTheme.colorScheme.surface, Color.Black, 0.35f)
-    else MaterialTheme.colorScheme.surface
+    var showDetails by remember { mutableStateOf(false) }
+    val isDark = scheme.background.luminance() < 0.5f
+
+    val bg = when {
+        submitted -> scheme.surface
+        expired -> lerp(scheme.surface, Color.Black, if (isDark) 0.35f else 0.10f)
+        else -> lerp(scheme.surface, Color.Black, if (isDark) 0.18f else 0.05f)
+    }
+    val border = if (submitted) BorderStroke(2.dp, scheme.onSurface)
+    else BorderStroke(1.dp, scheme.outline)
+
+    val errorColors = ButtonDefaults.buttonColors(
+        containerColor = scheme.error, contentColor = scheme.onError
+    )
 
     Card(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = bg),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = border
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(d.course, style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary)
-            Text("النوع: ${d.kind}")
-            Text("آخر ميعاد: ${dlDayAr(dl.dayOfWeek)} ${dl.dayOfMonth}/${dl.monthValue} " +
-                    "الساعة ${fmt12(dl.hour, dl.minute)}")
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = onUpload, enabled = !expired) {
-                    Text(if (submitted) "تغيير الملف" else "رفع ملف")
-                }
-                if (submitted) {
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        d.fileName ?: "ملف", fontSize = 12.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            InfoRow("#", index.toString())
+            DashedDivider()
+            InfoRow("العنوان", d.kind)
+            DashedDivider()
+            InfoRow("اسم المادة", d.course)
+            DashedDivider()
+            InfoRow("تاريخ الإضافة", d.added?.let { dateAr(LocalDate.parse(it)) } ?: "-")
+            DashedDivider()
+            InfoRow("آخر موعد للتسليم", dateAr(dl.toLocalDate()))
             if (submitted) {
-                Text("✓ تم التسليم", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            } else {
-                Text("✗ لم يسلم", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                DashedDivider()
+                InfoRow("الملف المسلَّم") {
+                    Text(
+                        d.fileName ?: "ملف", Modifier.weight(1f), fontSize = 13.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = { d.fileUri?.let { openFile(ctx, it) } }) { Text("عرض") }
+                }
             }
-            Text(
-                if (expired) "فات الميعاد" else remainingText(now, dl),
-                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            TextButton(onClick = onDelete) { Text("حذف") }
+            DashedDivider()
+            InfoRow("إجراءات") {
+                Column(
+                    Modifier.weight(1f),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(onClick = { showDetails = true }) {
+                        Icon(Icons.Filled.Visibility, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("التفاصيل")
+                    }
+                    when {
+                        !expired -> Button(onClick = onUpload) {
+                            Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("تسليم")
+                        }
+                        submitted -> Button(
+                            onClick = {}, enabled = false,
+                            colors = ButtonDefaults.buttonColors(
+                                disabledContainerColor = scheme.primary.copy(alpha = 0.22f),
+                                disabledContentColor = scheme.primary
+                            )
+                        ) { Text("تم التسليم") }
+                        else -> Button(
+                            onClick = {}, enabled = false,
+                            colors = ButtonDefaults.buttonColors(
+                                disabledContainerColor = scheme.error.copy(alpha = 0.22f),
+                                disabledContentColor = scheme.error
+                            )
+                        ) { Text("انتهى") }
+                    }
+                    Button(onClick = onDelete, colors = errorColors) { Text("حذف") }
+                }
+            }
         }
+    }
+
+    if (showDetails) {
+        AlertDialog(
+            onDismissRequest = { showDetails = false },
+            title = { Text("تفاصيل التسليم") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DetailLine("العنوان", d.kind)
+                    DetailLine("اسم المادة", d.course)
+                    DetailLine("تاريخ الإضافة", d.added?.let { dateAr(LocalDate.parse(it)) } ?: "-")
+                    DetailLine("آخر موعد للتسليم", dateAr(dl.toLocalDate()))
+                    DetailLine("المتبقي", daysLeftText(now.toLocalDate(), dl.toLocalDate(), expired))
+                    DetailLine("الملف المسلَّم", d.fileName ?: "لا يوجد")
+                }
+            },
+            confirmButton = { TextButton(onClick = { showDetails = false }) { Text("إغلاق") } }
+        )
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(104.dp)
+        )
+        content()
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    InfoRow(label) {
+        Text(value, Modifier.weight(1f), fontSize = 15.sp, textAlign = TextAlign.End)
+    }
+}
+
+@Composable
+private fun DashedDivider() {
+    val c = MaterialTheme.colorScheme.outline
+    Canvas(Modifier.fillMaxWidth().height(1.dp)) {
+        drawLine(
+            c, Offset(0f, 0f), Offset(size.width, 0f),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f))
+        )
+    }
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(
+            label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(112.dp)
+        )
+        Text(value, Modifier.weight(1f), fontSize = 14.sp)
     }
 }
 
@@ -202,7 +328,6 @@ private fun AddDeliveryDialog(onDismiss: () -> Unit, onAdd: (String, String, Loc
     var course by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("") }
     var date by remember { mutableStateOf<LocalDate?>(null) }
-    var time by remember { mutableStateOf<LocalTime?>(null) }
     var msg by remember { mutableStateOf("") }
 
     AlertDialog(
@@ -217,7 +342,7 @@ private fun AddDeliveryDialog(onDismiss: () -> Unit, onAdd: (String, String, Loc
                 )
                 OutlinedTextField(
                     value = kind, onValueChange = { kind = it },
-                    label = { Text("نوع التسليم (واجب، تقرير، مشروع...)") }, singleLine = true,
+                    label = { Text("عنوان التسليم (مثال: تقرير المشروع)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedButton(
@@ -231,19 +356,7 @@ private fun AddDeliveryDialog(onDismiss: () -> Unit, onAdd: (String, String, Loc
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(date?.let { "${it.dayOfMonth}/${it.monthValue}/${it.year}" } ?: "اختار تاريخ آخر ميعاد")
-                }
-                OutlinedButton(
-                    onClick = {
-                        android.app.TimePickerDialog(
-                            ctx,
-                            { _, h, m -> time = LocalTime.of(h, m) },
-                            12, 0, false
-                        ).show()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(time?.let { fmt12(it.hour, it.minute) } ?: "اختار الوقت")
+                    Text(date?.let { dateAr(it) } ?: "اختار تاريخ آخر ميعاد")
                 }
                 if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error)
             }
@@ -251,17 +364,16 @@ private fun AddDeliveryDialog(onDismiss: () -> Unit, onAdd: (String, String, Loc
         confirmButton = {
             TextButton(onClick = {
                 val d = date
-                val t = time
                 when {
                     course.isBlank() -> msg = "اكتب اسم المادة"
-                    kind.isBlank() -> msg = "اكتب نوع التسليم"
-                    d == null || t == null -> msg = "اختار التاريخ والوقت"
-                    !LocalDateTime.of(d, t).isAfter(LocalDateTime.now()) -> msg = "الميعاد لازم يكون في المستقبل"
-                    else -> onAdd(course.trim(), kind.trim(), LocalDateTime.of(d, t))
+                    kind.isBlank() -> msg = "اكتب عنوان التسليم"
+                    d == null -> msg = "اختار تاريخ آخر ميعاد"
+                    d.isBefore(LocalDate.now()) -> msg = "اختار تاريخ النهاردة أو بعده"
+                    // التاريخ بس: الميعاد بيخلص في آخر اليوم
+                    else -> onAdd(course.trim(), kind.trim(), LocalDateTime.of(d, LocalTime.of(23, 59)))
                 }
             }) { Text("إضافة") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
     )
 }
-

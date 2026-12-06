@@ -1,4 +1,5 @@
 package com.example.an00_androidapplication
+import android.content.SharedPreferences
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -18,8 +20,10 @@ import androidx.compose.ui.unit.sp
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         setContent {
-            AppTheme {
+            var dark by remember { mutableStateOf(prefs.getBoolean("dark", true)) }
+            AppTheme(darkTheme = dark) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     val db = remember { DBHelper(this@MainActivity) }
                     var screen by remember { mutableStateOf("welcome") }
@@ -41,10 +45,19 @@ class MainActivity : ComponentActivity() {
                             onBack = { screen = "login" }
                         )
 
-                        "main" -> MainShell(student!!, db, startTab) {
-                            student = null
-                            screen = "login"
-                        }
+                        "main" -> MainShell(
+                            student = student!!,
+                            db = db,
+                            startTab = startTab,
+                            prefs = prefs,
+                            dark = dark,
+                            onDark = { dark = it; prefs.edit().putBoolean("dark", it).apply() },
+                            onLogout = {
+                                Reminders.clearOwner(this@MainActivity)
+                                student = null
+                                screen = "login"
+                            }
+                        )
                     }
                 }
             }
@@ -54,14 +67,27 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainShell(student: Student, db: DBHelper, startTab: Int, onLogout: () -> Unit) {
+fun MainShell(
+    student: Student,
+    db: DBHelper,
+    startTab: Int,
+    prefs: SharedPreferences,
+    dark: Boolean,
+    onDark: (Boolean) -> Unit,
+    onLogout: () -> Unit
+) {
     var tab by remember { mutableStateOf(startTab) }
+    var forceEdit by remember { mutableStateOf(false) }
+    LaunchedEffect(tab) { if (tab == 1) forceEdit = false }
+    val ctx = LocalContext.current
+
+    LaunchedEffect(student.email) { Reminders.setOwner(ctx, student.email, db) }
     val items = listOf(
         "الرئيسية" to Icons.Filled.Home,
         "الجداول" to Icons.Filled.CalendarMonth,
         "الغياب" to Icons.Filled.EventBusy,
         "التسليمات" to Icons.Filled.Assignment,
-        "المعدل" to Icons.Filled.BarChart
+        "الإعدادات" to Icons.Filled.Settings
     )
     Scaffold(
         bottomBar = {
@@ -79,28 +105,55 @@ fun MainShell(student: Student, db: DBHelper, startTab: Int, onLogout: () -> Uni
     ) { inner ->
         Box(Modifier.padding(inner).fillMaxSize()) {
             when (tab) {
-                0 -> HelloStudent(
-                    student, db,
-                    deliveriesCount = db.getDeliveries(student.email).count {
-                        it.fileUri == null &&
-                                java.time.LocalDateTime.parse(it.deadline).isAfter(java.time.LocalDateTime.now())
-                    }
-                )
-                1 -> SchedulesTab(student, db, startTab, onLogout)
+                0 -> {
+                    val sched = db.getSchedule(student.email)
+                    runAutoAbsent(db, student.email, sched)
+                    val recs = db.getAttendance(student.email)
+                    val lecAbs = typeAbsences(student, sched, recs, "lec")
+                    val secAbs = typeAbsences(student, sched, recs, "sec")
+                    val over = lecAbs.filter { it.ratio >= LEC_LIMIT_PCT }.map { it.course + " (محاضرات)" } +
+                            secAbs.filter { it.ratio >= SEC_LIMIT_PCT }.map { it.course + " (سكاشن)" }
+                    val near = lecAbs.filter {
+                        it.ratio < LEC_LIMIT_PCT && (it.absent + 1) * 100f / it.total >= LEC_LIMIT_PCT
+                    }.map { it.course + " (محاضرات)" } + secAbs.filter {
+                        it.ratio < SEC_LIMIT_PCT && (it.absent + 1) * 100f / it.total >= SEC_LIMIT_PCT
+                    }.map { it.course + " (سكاشن)" }
+                    HelloStudent(
+                        student, db,
+                        absenceWarning = when {
+                            over.isNotEmpty() -> "وصلت لحد الغياب في: " + over.joinToString("، ")
+                            near.isNotEmpty() -> "غيابة كمان وتوصل لحد الغياب في: " + near.joinToString("، ")
+                            else -> null
+                        },
+                        deliveriesCount = db.getDeliveries(student.email).count {
+                            it.fileUri == null &&
+                                    java.time.LocalDateTime.parse(it.deadline).isAfter(java.time.LocalDateTime.now())
+                        },
+                        absenceLimit = "${(lecAbs + secAbs).maxOfOrNull { it.percent } ?: 0}%"
+                    )
+                }
+                1 -> SchedulesTab(student, db, startTab, forceEdit, onLogout)
                 2 -> AbsencePage(student, db)
                 3 -> DeliveriesPage(student, db)
-                else -> ComingSoon(items[tab].first)
+                else -> SettingsPage(
+                    student = student,
+                    db = db,
+                    dark = dark,
+                    onDark = onDark,
+                    onLogout = onLogout,
+                    onDeleted = { forceEdit = true; tab = 1 }
+                )
             }
         }
     }
 }
 @Composable
-private fun SchedulesTab(student: Student, db: DBHelper, startTab: Int, onLogout: () -> Unit) {
+private fun SchedulesTab(student: Student, db: DBHelper, startTab: Int, forceEdit: Boolean, onLogout: () -> Unit) {
     var editing by remember {
         mutableStateOf(
-            startTab == 1 && db.getSchedule(student.email).values.none {
+            forceEdit || (startTab == 1 && db.getSchedule(student.email).values.none {
                 it.lecDay.isNotBlank() || it.secDay.isNotBlank()
-            }
+            })
         )
     }
 
@@ -108,28 +161,5 @@ private fun SchedulesTab(student: Student, db: DBHelper, startTab: Int, onLogout
         CoursePage(student, db, onDone = { editing = false }, onLogout = onLogout)
     } else {
         SchedulePage(student, db, onEditClick = { editing = true })
-    }
-}
-
-@Composable
-fun ComingSoon(title: String) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("قريبًا")
-    }
-}
-
-@Composable
-fun WelcomeScreen(onNext: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("MET STUDENT HELPER", fontSize = 28.sp, fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onNext) { Text("Next") }
     }
 }
